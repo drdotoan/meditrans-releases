@@ -44,6 +44,17 @@ summary{cursor:pointer;color:#1a73e8;font-weight:600;min-height:32px}
 table{width:100%;border-collapse:collapse;font-size:13px}
 td,th{text-align:right;padding:3px 0;border-bottom:1px solid #eee}
 td:first-child,th:first-child{text-align:left}
+.board{width:100%;table-layout:fixed;border-collapse:collapse;background:#111418;color:#e8eaed;border-radius:12px;overflow:hidden;font-variant-numeric:tabular-nums;margin:6px 0}
+.board th,.board td{padding:9px 6px;border-bottom:1px solid #2b3037;text-align:right;white-space:nowrap}
+.board th{font-size:12px;color:#9aa0a6;background:#1b1f25}
+.board th:first-child,.board td:first-child{text-align:left;width:34%;overflow:hidden;text-overflow:ellipsis}
+.board tr[data-id]{cursor:pointer}
+.board tr.sel{background:#263244}
+.board td{font-size:14px;font-weight:600}
+.board small{display:block;font-size:11px;font-weight:600}
+.board .up{color:#22c55e}.board .down{color:#ff5a52}.board .flat{color:#f5c518}
+.board tfoot td{background:#1b1f25}
+.note{margin:0 0 12px}
 #msg{margin:0 0 10px;min-height:1px;color:#b3261e}
 [hidden]{display:none!important}
 </style>
@@ -71,6 +82,7 @@ td:first-child,th:first-child{text-align:left}
       </div>
       <div id="count" class="muted"></div>
     </div>
+    <div id="board"></div>
     <div id="list"></div>
   </section>
 </main>
@@ -205,6 +217,50 @@ function summary() {
   stat(num(others.reduce((t, s) => t + Number(s.today.chars), 0)), "ký tự dịch hôm nay");
 }
 
+let selected = null;
+// Bảng kiểu chứng khoán: 3 ngày gần nhất, mỗi ô so với ngày liền trước
+function move(value, before) {
+  if (value > before) return ["up", "▲ " + (before ? Math.round((value - before) / before * 100) + "%" : "mới")];
+  if (value < before) return ["down", "▼ " + Math.round((before - value) / before * 100) + "%"];
+  return ["flat", "■ 0%"];
+}
+function board(users) {
+  const box = $("board");
+  box.textContent = "";
+  if (!data.usage) return;
+  const table = el("table", "board");
+  const head = el("tr");
+  head.append(el("th", "", "Tài khoản"), el("th", "", short(vnDay(2))), el("th", "", short(vnDay(1))), el("th", "", "Hôm nay"));
+  table.createTHead().append(head);
+  const body = table.createTBody(), total = [0, 0, 0, 0];
+  const cells = (tr, values) => {
+    for (let i = 1; i < 4; i++) {
+      const [cls, text] = move(values[i], values[i - 1]);
+      const td = el("td", cls, num(values[i]));
+      td.append(el("small", "", text));
+      tr.append(td);
+    }
+  };
+  for (const u of users) {
+    const values = stats(u).days.slice(-4).map(r => Number(r.chars));
+    const me = u.user_id === data.admin_id;
+    if (!me) values.forEach((v, i) => total[i] += v);
+    const tr = el("tr", u.user_id === selected ? "sel" : "");
+    tr.dataset.id = u.user_id;
+    const name = el("td", "", u.email.split("@")[0] + (me ? " (bạn)" : ""));
+    name.title = u.email;
+    tr.append(name);
+    cells(tr, values);
+    tr.onclick = () => { selected = selected === u.user_id ? null : u.user_id; render(); };
+    body.append(tr);
+  }
+  const sum = el("tr");
+  sum.append(el("td", "", "Tổng (trừ bạn)"));
+  cells(sum, total);
+  table.createTFoot().append(sum);
+  box.append(table, el("p", "muted note", "Số ký tự dịch và tra. Hôm nay chưa hết ngày nên ▼ có thể chỉ là tạm thời. Bấm vào một dòng để xem chi tiết và quản lý."));
+}
+
 function state(u) {
   if (u.status === "suspended") return ["Tạm khoá", "off"];
   if (u.status === "rejected") return ["Từ chối", "bad"];
@@ -236,8 +292,9 @@ function render() {
   }).map(u => [u, stats(u)])
     .sort(([a, x], [b, y]) => (a.user_id === data.admin_id) - (b.user_id === data.admin_id) || y.active7 - x.active7 || y.chars7 - x.chars7)
     .map(([u]) => u);
+  board(users);
   $("count").textContent = users.length + " / " + data.users.length + " người dùng";
-  for (const u of users) {
+  for (const u of users.filter(x => !data.usage || x.user_id === selected)) {
     const card = el("div", "card");
     card.append(el("div", "email", u.email + (u.user_id === data.admin_id ? " (bạn, không tính vào tổng)" : "")));
     const s = stats(u);
@@ -292,7 +349,7 @@ function render() {
 
 function logout() {
   save(null); data = {users: [], devices: []};
-  $("summary").textContent = "";
+  $("summary").textContent = ""; $("board").textContent = ""; selected = null;
   $("list").textContent = ""; $("panel").hidden = true; $("login").hidden = false;
 }
 
