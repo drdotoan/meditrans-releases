@@ -29,6 +29,21 @@ button:disabled{opacity:.5}
 .badge{display:inline-block;font-size:13px;font-weight:600;border-radius:12px;padding:2px 10px;margin:4px 0}
 .ok{background:#e6f4ea;color:#137333}.off{background:#fef7e0;color:#8a5200}.bad{background:#fce8e6;color:#b3261e}
 .device{border-top:1px solid #dadce0;margin-top:12px;padding-top:10px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.stat{background:#fff;border:1px solid #dadce0;border-radius:14px;padding:10px;text-align:center}
+.stat b{display:block;font-size:22px;color:#1a73e8}
+.stat span{font-size:13px;color:#5f6368}
+.nums{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}
+.nums b{display:block;font-size:18px}
+.nums span{font-size:12px;color:#5f6368}
+.bars{display:flex;align-items:flex-end;gap:3px;height:48px;border-bottom:1px solid #dadce0}
+.bars i{flex:1;background:#1a73e8;border-radius:3px 3px 0 0;min-height:0}
+.axis{display:flex;justify-content:space-between;font-size:12px;color:#5f6368}
+details{margin-top:10px}
+summary{cursor:pointer;color:#1a73e8;font-weight:600;min-height:32px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{text-align:right;padding:3px 0;border-bottom:1px solid #eee}
+td:first-child,th:first-child{text-align:left}
 #msg{margin:0 0 10px;min-height:1px;color:#b3261e}
 [hidden]{display:none!important}
 </style>
@@ -47,6 +62,7 @@ button:disabled{opacity:.5}
   </section>
 
   <section id="panel" hidden>
+    <div id="summary" class="stats"></div>
     <div class="stack">
       <input id="search" type="search" placeholder="Tìm theo email hoặc tên máy">
       <div class="row" style="margin:0">
@@ -125,6 +141,70 @@ function button(label, cls, onClick) {
 const day = s => s ? new Date(s).toLocaleDateString("vi-VN") : "—";
 const time = s => s ? new Date(s).toLocaleString("vi-VN", {hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit"}) : "chưa có";
 
+// Ngày tính theo giờ Việt Nam, khớp với máy chủ
+const vnDay = back => new Date(Date.now() + 7 * 3600000 - back * 86400000).toISOString().slice(0, 10);
+const num = n => Number(n || 0).toLocaleString("vi-VN");
+const short = d => d.slice(8, 10) + "/" + d.slice(5, 7);
+const ZERO = {lookups: 0, chars: 0, tts: 0, tts_chars: 0};
+
+function stats(u) {
+  const byDay = new Map((data.usage || []).filter(r => r.user_id === u.user_id).map(r => [r.day, r]));
+  const days = Array.from({length: 30}, (_, i) => ({day: vnDay(29 - i), ...ZERO, ...byDay.get(vnDay(29 - i))}));
+  const used = r => r.lookups + r.tts > 0;
+  const week = days.slice(-7);
+  const sum = (rows, key) => rows.reduce((t, r) => t + Number(r[key]), 0);
+  return {days, today: days[29], active7: week.filter(used).length, active30: days.filter(used).length,
+          lookups7: sum(week, "lookups"), chars7: sum(week, "chars"), tts7: sum(week, "tts_chars"), total30: sum(days, "lookups") + sum(days, "tts")};
+}
+function level(u, s) {
+  const fresh = Date.now() - Date.parse(u.created_at) < 3 * 86400000;
+  if (s.active7 >= 4) return ["Dùng thường xuyên", "ok"];
+  if (fresh && s.total30) return ["Mới cài, đã dùng", "ok"];
+  if (s.active7) return ["Thỉnh thoảng dùng", "off"];
+  if (s.total30) return ["7 ngày nay không dùng", "bad"];
+  return ["Chỉ cài, chưa dùng", "bad"];
+}
+function cell(value, label) {
+  const n = el("div");
+  n.append(el("b", "", value), el("span", "", label));
+  return n;
+}
+function usageBlock(s) {
+  const box = el("div");
+  const nums = el("div", "nums");
+  nums.append(cell(num(s.today.chars), "ký tự dịch hôm nay"), cell(num(s.chars7), "ký tự dịch 7 ngày"), cell(s.active7 + "/7", "ngày có dùng"));
+  const last = s.days.slice(-14);
+  const max = Math.max(1, ...last.map(r => Number(r.chars)));
+  const bars = el("div", "bars");
+  for (const r of last) {
+    const bar = el("i");
+    bar.style.height = Number(r.chars) ? Math.max(3, Math.round(46 * r.chars / max)) + "px" : "0";
+    bar.title = short(r.day) + ": " + num(r.chars) + " ký tự";
+    bars.append(bar);
+  }
+  const axis = el("div", "axis");
+  axis.append(el("span", "", short(last[0].day)), el("span", "", "ký tự dịch mỗi ngày"), el("span", "", "hôm nay"));
+  box.append(nums, bars, axis, el("div", "muted", "7 ngày: " + num(s.lookups7) + " lượt dịch/tra · " + num(s.tts7) + " ký tự đọc · 30 ngày có dùng " + s.active30 + " ngày"));
+  const detail = el("details");
+  const table = el("table");
+  const line = (cells, tag) => { const tr = el("tr"); for (const c of cells) tr.append(el(tag || "td", "", c)); table.append(tr); };
+  line(["Ngày", "Lượt dịch/tra", "Ký tự dịch", "Ký tự đọc"], "th");
+  for (const r of s.days.slice().reverse()) if (r.lookups + r.tts) line([short(r.day), num(r.lookups), num(r.chars), num(r.tts_chars)]);
+  detail.append(el("summary", "", "Chi tiết từng ngày"), table);
+  if (s.total30) box.append(detail);
+  return box;
+}
+function summary() {
+  const box = $("summary");
+  box.textContent = "";
+  if (!data.usage) { say("Máy chủ chưa trả số liệu sử dụng. Bấm Làm mới để thử lại."); return; }
+  const others = data.users.filter(u => u.user_id !== data.admin_id).map(stats);
+  const stat = (value, label) => { const n = cell(value, label); n.className = "stat"; box.append(n); };
+  stat(others.filter(s => s.today.lookups + s.today.tts).length + "/" + others.length, "người dùng hôm nay");
+  stat(others.filter(s => s.active7).length + "/" + others.length, "có dùng trong 7 ngày");
+  stat(num(others.reduce((t, s) => t + Number(s.today.chars), 0)), "ký tự dịch hôm nay");
+}
+
 function state(u) {
   if (u.status === "suspended") return ["Tạm khoá", "off"];
   if (u.status === "rejected") return ["Từ chối", "bad"];
@@ -149,17 +229,26 @@ function render() {
   const q = $("search").value.trim().toLowerCase();
   const list = $("list");
   list.textContent = "";
+  summary();
   const users = data.users.filter(u => {
     const names = data.devices.filter(d => d.user_id === u.user_id).map(d => d.device_name).join(" ");
     return (u.email + " " + names).toLowerCase().includes(q);
-  });
+  }).map(u => [u, stats(u)])
+    .sort(([a, x], [b, y]) => (a.user_id === data.admin_id) - (b.user_id === data.admin_id) || y.active7 - x.active7 || y.chars7 - x.chars7)
+    .map(([u]) => u);
   $("count").textContent = users.length + " / " + data.users.length + " người dùng";
   for (const u of users) {
     const card = el("div", "card");
-    card.append(el("div", "email", u.email));
+    card.append(el("div", "email", u.email + (u.user_id === data.admin_id ? " (bạn, không tính vào tổng)" : "")));
+    const s = stats(u);
+    if (data.usage) { const [text, kind] = level(u, s); card.append(el("span", "badge " + kind, text), document.createTextNode(" ")); }
     const [label, cls] = state(u);
     card.append(el("span", "badge " + cls, label));
-    card.append(el("div", "muted", "Dùng lần cuối: " + time(u.last_seen_at) + " · 7 ngày: " + (u.requests_7d || 0) + " yêu cầu · Đăng ký: " + day(u.created_at)));
+    card.append(el("div", "muted", "Dùng lần cuối: " + time(u.last_seen_at) + " · Đăng ký: " + day(u.created_at)));
+
+    if (data.usage) card.append(usageBlock(s));
+    const manage = el("details");
+    manage.append(el("summary", "", "Quản lý tài khoản và máy"));
 
     const expiry = el("select");
     for (const [value, text] of [["15", "Thêm 15 ngày"], ["30", "Thêm 30 ngày"], ["365", "Thêm 1 năm"], ["", "Không thời hạn"]]) {
@@ -181,7 +270,7 @@ function render() {
         if (!confirm("Xoá hẳn tài khoản này? Không lấy lại được.\n" + u.email)) return;
         run(b, async () => { await admin({action: "delete", user_id: u.user_id}); await load(); });
       }));
-    card.append(row1, row2);
+    manage.append(row1, row2);
 
     for (const d of data.devices.filter(x => x.user_id === u.user_id)) {
       const blocked = d.status === "blocked";
@@ -194,14 +283,16 @@ function render() {
         run(b, async () => { await admin({action: "set_device_status", device_id: d.device_id, status: blocked ? "active" : "blocked"}); await load(); });
       }));
       box.append(row);
-      card.append(box);
+      manage.append(box);
     }
+    card.append(manage);
     list.append(card);
   }
 }
 
 function logout() {
   save(null); data = {users: [], devices: []};
+  $("summary").textContent = "";
   $("list").textContent = ""; $("panel").hidden = true; $("login").hidden = false;
 }
 
