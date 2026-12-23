@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://trtreanpnzdevwwrlcaa.supabase.co; base-uri 'none'; form-action 'none'">
+<title>MediTrans · Quản trị</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f8f9fa;color:#202124}
+header{position:sticky;top:0;background:#fff;border-bottom:1px solid #dadce0;padding:10px 14px;z-index:2}
+h1{margin:0;font-size:19px;color:#1a73e8}
+main{max-width:640px;margin:0 auto;padding:14px}
+.card{background:#fff;border:1px solid #dadce0;border-radius:14px;padding:14px;margin-bottom:12px}
+input,select,button{font:inherit;border-radius:22px;border:1px solid #dadce0;background:#fff;color:inherit;min-height:44px;padding:8px 16px}
+input,select{width:100%}
+button{cursor:pointer;font-weight:600;color:#1a73e8;background:#e8f0fe;border-color:transparent}
+button.primary{background:#1a73e8;color:#fff}
+button.danger{background:#fce8e6;color:#b3261e}
+button.plain{background:transparent;border-color:#dadce0}
+button:disabled{opacity:.5}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.row>*{flex:1 1 30%}
+.stack>*{margin-bottom:10px}
+.email{font-weight:600;overflow-wrap:anywhere}
+.muted{color:#5f6368;font-size:14px}
+.badge{display:inline-block;font-size:13px;font-weight:600;border-radius:12px;padding:2px 10px;margin:4px 0}
+.ok{background:#e6f4ea;color:#137333}.off{background:#fef7e0;color:#8a5200}.bad{background:#fce8e6;color:#b3261e}
+.device{border-top:1px solid #dadce0;margin-top:12px;padding-top:10px}
+#msg{margin:0 0 10px;min-height:1px;color:#b3261e}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>MediTrans · Quản trị</h1></header>
+<main>
+  <p id="msg" role="status"></p>
+
+  <section id="login" class="card stack" hidden>
+    <div class="muted">Đăng nhập bằng email quản trị. Mã OTP sẽ được gửi về hộp thư.</div>
+    <input id="email" type="email" autocomplete="email" placeholder="Email quản trị">
+    <button id="send" class="primary">Gửi mã OTP</button>
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="Mã OTP trong email">
+    <button id="verify">Đăng nhập</button>
+  </section>
+
+  <section id="panel" hidden>
+    <div class="stack">
+      <input id="search" type="search" placeholder="Tìm theo email hoặc tên máy">
+      <div class="row" style="margin:0">
+        <button id="refresh">Làm mới</button>
+        <button id="logout" class="plain">Đăng xuất</button>
+      </div>
+      <div id="count" class="muted"></div>
+    </div>
+    <div id="list"></div>
+  </section>
+</main>
+<script>
+"use strict";
+const URL_BASE = "https://trtreanpnzdevwwrlcaa.supabase.co";
+const KEY = "sb_publishable_9eImgvqd4LK74BBW3n6vhQ_Wh0cBETn"; // khoá công khai, quyền do máy chủ kiểm
+const STORE = "meditrans-admin";
+const $ = id => document.getElementById(id);
+let session = null, data = {users: [], devices: []};
+
+function save(s) {
+  session = s;
+  try { s ? localStorage.setItem(STORE, JSON.stringify(s)) : localStorage.removeItem(STORE); } catch (_) {}
+}
+function say(text) { $("msg").textContent = text || ""; if (text) window.scrollTo(0, 0); }
+
+async function post(path, body, token) {
+  const headers = {"apikey": KEY, "Content-Type": "application/json"};
+  if (token) headers.Authorization = "Bearer " + token;
+  let res;
+  try { res = await fetch(URL_BASE + path, {method: "POST", headers, body: JSON.stringify(body)}); }
+  catch (_) { throw new Error("Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại."); }
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const e = new Error(out.msg || out.error_description || out.error || ("Lỗi " + res.status));
+    e.status = res.status; e.code = out.error || out.error_code;
+    throw e;
+  }
+  return out;
+}
+function keep(out) {
+  save({access: out.access_token, refresh: out.refresh_token, until: Date.now() + (out.expires_in - 60) * 1000});
+}
+async function admin(body) {
+  if (Date.now() > session.until) {
+    try { keep(await post("/auth/v1/token?grant_type=refresh_token", {refresh_token: session.refresh})); }
+    catch (e) { if (e.status >= 400 && e.status < 500) { logout(); throw new Error("Phiên đã hết hạn, hãy đăng nhập lại."); } throw e; }
+  }
+  return post("/functions/v1/app-admin", body, session.access);
+}
+
+const ERRORS = {
+  admin_required: "Tài khoản này không phải quản trị.",
+  cannot_suspend_self: "Không thể khoá chính tài khoản quản trị.",
+  cannot_delete_self: "Không thể xoá chính tài khoản quản trị.",
+  cannot_block_own_device: "Không thể khoá máy của chính bạn."
+};
+async function run(button, work) {
+  say("");
+  if (button) button.disabled = true;
+  try { await work(); }
+  catch (e) { say(ERRORS[e.code] || e.message); }
+  if (button) button.disabled = false;
+}
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function button(label, cls, onClick) {
+  const b = el("button", cls, label);
+  b.onclick = () => onClick(b);
+  return b;
+}
+const day = s => s ? new Date(s).toLocaleDateString("vi-VN") : "—";
+const time = s => s ? new Date(s).toLocaleString("vi-VN", {hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit"}) : "chưa có";
+
+function state(u) {
+  if (u.status === "suspended") return ["Tạm khoá", "off"];
+  if (u.status === "rejected") return ["Từ chối", "bad"];
+  if (u.expires_at && new Date(u.expires_at) <= new Date()) return ["Hết hạn " + day(u.expires_at), "bad"];
+  return [u.expires_at ? "Được dùng đến " + day(u.expires_at) : "Được dùng, không hạn", "ok"];
+}
+
+async function load() {
+  data = await admin({action: "list"});
+  $("login").hidden = true; $("panel").hidden = false;
+  render();
+}
+function setStatus(b, u, status, expires, question) {
+  if (!confirm(question + "\n" + u.email)) return;
+  run(b, async () => {
+    await admin({action: "set_status", user_id: u.user_id, status, expires_at: expires, note: u.note || ""});
+    await load();
+  });
+}
+
+function render() {
+  const q = $("search").value.trim().toLowerCase();
+  const list = $("list");
+  list.textContent = "";
+  const users = data.users.filter(u => {
+    const names = data.devices.filter(d => d.user_id === u.user_id).map(d => d.device_name).join(" ");
+    return (u.email + " " + names).toLowerCase().includes(q);
+  });
+  $("count").textContent = users.length + " / " + data.users.length + " người dùng";
+  for (const u of users) {
+    const card = el("div", "card");
+    card.append(el("div", "email", u.email));
+    const [label, cls] = state(u);
+    card.append(el("span", "badge " + cls, label));
+    card.append(el("div", "muted", "Dùng lần cuối: " + time(u.last_seen_at) + " · 7 ngày: " + (u.requests_7d || 0) + " yêu cầu · Đăng ký: " + day(u.created_at)));
+
+    const expiry = el("select");
+    for (const [value, text] of [["15", "Thêm 15 ngày"], ["30", "Thêm 30 ngày"], ["365", "Thêm 1 năm"], ["", "Không thời hạn"]]) {
+      const o = el("option", "", text); o.value = value; expiry.append(o);
+    }
+    expiry.value = "30";
+    const row1 = el("div", "row");
+    row1.append(expiry, button("Cho dùng / gia hạn", "primary", b => {
+      const days = Number(expiry.value);
+      const from = Math.max(Date.now(), u.status === "approved" && u.expires_at ? Date.parse(u.expires_at) : 0);
+      const until = days ? new Date(from + days * 86400000).toISOString() : null;
+      setStatus(b, u, "approved", until, days ? "Cho dùng đến " + day(until) + "?" : "Cho dùng không thời hạn?");
+    }));
+    const row2 = el("div", "row");
+    row2.append(
+      button("Tạm khoá", "", b => setStatus(b, u, "suspended", null, "Tạm khoá người dùng này?")),
+      button("Từ chối", "plain", b => setStatus(b, u, "rejected", null, "Từ chối người dùng này?")),
+      button("Xoá", "danger", b => {
+        if (!confirm("Xoá hẳn tài khoản này? Không lấy lại được.\n" + u.email)) return;
+        run(b, async () => { await admin({action: "delete", user_id: u.user_id}); await load(); });
+      }));
+    card.append(row1, row2);
+
+    for (const d of data.devices.filter(x => x.user_id === u.user_id)) {
+      const blocked = d.status === "blocked";
+      const box = el("div", "device");
+      box.append(el("div", "", d.device_name || "Máy không tên"));
+      box.append(el("div", "muted", (blocked ? "Đang khoá · " : "Đang dùng được · ") + "lần cuối " + time(d.last_seen_at)));
+      const row = el("div", "row");
+      row.append(button(blocked ? "Mở khoá máy" : "Khoá máy", blocked ? "" : "danger", b => {
+        if (!confirm((blocked ? "Mở khoá máy này?" : "Khoá máy này?") + "\n" + (d.device_name || "") + " · " + u.email)) return;
+        run(b, async () => { await admin({action: "set_device_status", device_id: d.device_id, status: blocked ? "active" : "blocked"}); await load(); });
+      }));
+      box.append(row);
+      card.append(box);
+    }
+    list.append(card);
+  }
+}
+
+function logout() {
+  save(null); data = {users: [], devices: []};
+  $("list").textContent = ""; $("panel").hidden = true; $("login").hidden = false;
+}
+
+$("send").onclick = () => run($("send"), async () => {
+  const email = $("email").value.trim();
+  if (!email) throw new Error("Hãy nhập email.");
+  await post("/auth/v1/otp", {email, create_user: false});
+  say("Đã gửi mã. Kiểm tra hộp thư rồi nhập mã vào ô bên dưới.");
+});
+$("verify").onclick = () => run($("verify"), async () => {
+  keep(await post("/auth/v1/verify", {type: "email", email: $("email").value.trim(), token: $("code").value.trim()}));
+  $("code").value = "";
+  try { await load(); }
+  catch (e) { if (e.status === 403) logout(); throw e; }
+});
+$("refresh").onclick = () => run($("refresh"), load);
+$("logout").onclick = logout;
+$("search").oninput = render;
+
+try { session = JSON.parse(localStorage.getItem(STORE)); } catch (_) {}
+if (session) { $("panel").hidden = false; run(null, load); } else $("login").hidden = false;
+</script>
+</body>
+</html>
