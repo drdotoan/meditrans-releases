@@ -1,0 +1,43 @@
+name: Build Windows test installer
+on:
+  push:
+    branches: [build-win]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Take the released 2.0.4 files
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/drdotoan/meditrans-releases/releases/download/v2.0.4/MediTransAI-Setup-2.0.4.exe -OutFile base.exe
+          if ((Get-FileHash base.exe).Hash -ne "3311C9CAC8AB3BF0F1DE0AB754311B20D907EA76654B4EF2487DAE4205777146") { throw "base installer changed" }
+          Start-Process .\base.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$pwd\orig" -Wait
+          if ((Get-FileHash orig\MediTransAI-Windows.exe).Hash -ne "8A482A9813511D4605143A002CBFAD88ECF99DA36002B649449D7F7DE0268EBD") { throw "extracted program does not match the installed one" }
+          Copy-Item orig\MediTransPopup.exe, orig\app.ico, orig\backend_config.json, orig\qr_donate.png .
+          Start-Process .\orig\unins000.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc MediTransAI.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+      - name: Install and start it
+        shell: pwsh
+        run: |
+          pip install pillow
+          Start-Process .\Output\MediTransAI-Test-Setup-2.0.7.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$pwd\test-install" -Wait
+          python smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
+      - name: Publish as a test (pre-release) version
+        env: { GH_TOKEN: "${{ github.token }}" }
+        shell: pwsh
+        run: |
+          gh release create v2.0.7-test Output\MediTransAI-Test-Setup-2.0.7.exe --prerelease --target $env:GITHUB_SHA --title "MediTrans AI Windows 2.0.7 (ban thu)" --notes "Ban thu: dich truc tiep va thu am. Chua thu tren may that. Nguoi dung 2.0.4 khong bi cap nhat."
