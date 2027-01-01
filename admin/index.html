@@ -28,6 +28,11 @@ button:disabled{opacity:.5}
 .muted{color:#5f6368;font-size:14px}
 .badge{display:inline-block;font-size:13px;font-weight:600;border-radius:12px;padding:2px 10px;margin:4px 0}
 .ok{background:#e6f4ea;color:#137333}.off{background:#fef7e0;color:#8a5200}.bad{background:#fce8e6;color:#b3261e}
+.kind{display:inline-block;font-size:13px;font-weight:600;border-radius:12px;padding:2px 10px;margin:4px 4px 4px 0;background:#e8f0fe;color:#1a73e8}
+.kind.phone{background:#f3e8fd;color:#8430ce}
+.seg{display:flex;gap:6px}
+.seg button{flex:1;padding:8px 4px;white-space:nowrap;font-size:15px;background:#fff;border-color:#dadce0;color:#5f6368;font-weight:500}
+.seg button.on{background:#1a73e8;color:#fff;border-color:#1a73e8}
 .device{border-top:1px solid #dadce0;margin-top:12px;padding-top:10px}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
 .stat{background:#fff;border:1px solid #dadce0;border-radius:14px;padding:10px;text-align:center}
@@ -76,6 +81,11 @@ td:first-child,th:first-child{text-align:left}
     <div id="summary" class="stats"></div>
     <div class="stack">
       <input id="search" type="search" placeholder="Tìm theo email hoặc tên máy">
+      <div id="filter" class="seg">
+        <button data-kind="">Tất cả</button>
+        <button data-kind="pc">💻 Máy tính</button>
+        <button data-kind="phone">📱 Điện thoại</button>
+      </div>
       <div class="row" style="margin:0">
         <button id="refresh">Làm mới</button>
         <button id="logout" class="plain">Đăng xuất</button>
@@ -206,6 +216,18 @@ function usageBlock(s) {
   if (s.total30) box.append(detail);
   return box;
 }
+// Android ghi tên máy dạng "HÃNG MODEL (Android)"; bản Windows chỉ ghi tên máy tính
+const isPhone = d => /\(Android\)\s*$/i.test(d.device_name || "");
+const KINDS = {pc: "💻 Máy tính", phone: "📱 Điện thoại"};
+const devicesOf = u => data.devices.filter(d => d.user_id === u.user_id);
+function kindsOf(u) {
+  const ds = devicesOf(u);
+  return ["pc", "phone"].filter(k => ds.some(d => (k === "phone") === isPhone(d)));
+}
+const icons = u => kindsOf(u).map(k => KINDS[k].split(" ")[0]).join("");
+const deviceLabel = d => (d.device_name || "Máy không tên").replace(/\s*\(Android\)\s*$/i, "");
+let kindFilter = "";
+
 function summary() {
   const box = $("summary");
   box.textContent = "";
@@ -215,6 +237,10 @@ function summary() {
   stat(others.filter(s => s.today.lookups + s.today.tts).length + "/" + others.length, "người dùng hôm nay");
   stat(others.filter(s => s.active7).length + "/" + others.length, "có dùng trong 7 ngày");
   stat(num(others.reduce((t, s) => t + Number(s.today.chars), 0)), "ký tự dịch hôm nay");
+  const people = data.users.filter(u => u.user_id !== data.admin_id).map(kindsOf);
+  stat(people.filter(k => k.includes("pc")).length, "💻 dùng máy tính");
+  stat(people.filter(k => k.includes("phone")).length, "📱 dùng điện thoại");
+  stat(people.filter(k => k.length === 2).length, "dùng cả hai");
 }
 
 let selected = null;
@@ -247,7 +273,7 @@ function board(users) {
     if (!me) values.forEach((v, i) => total[i] += v);
     const tr = el("tr", u.user_id === selected ? "sel" : "");
     tr.dataset.id = u.user_id;
-    const name = el("td", "", u.email.split("@")[0] + (me ? " (bạn)" : ""));
+    const name = el("td", "", (icons(u) ? icons(u) + " " : "") + u.email.split("@")[0] + (me ? " (bạn)" : ""));
     name.title = u.email;
     tr.append(name);
     cells(tr, values);
@@ -286,9 +312,10 @@ function render() {
   const list = $("list");
   list.textContent = "";
   summary();
+  for (const b of $("filter").children) b.classList.toggle("on", b.dataset.kind === kindFilter);
   const users = data.users.filter(u => {
-    const names = data.devices.filter(d => d.user_id === u.user_id).map(d => d.device_name).join(" ");
-    return (u.email + " " + names).toLowerCase().includes(q);
+    const names = devicesOf(u).map(d => d.device_name).join(" ");
+    return (u.email + " " + names).toLowerCase().includes(q) && (!kindFilter || kindsOf(u).includes(kindFilter));
   }).map(u => [u, stats(u)])
     .sort(([a, x], [b, y]) => (a.user_id === data.admin_id) - (b.user_id === data.admin_id) || y.active7 - x.active7 || y.chars7 - x.chars7)
     .map(([u]) => u);
@@ -301,6 +328,10 @@ function render() {
     if (data.usage) { const [text, kind] = level(u, s); card.append(el("span", "badge " + kind, text), document.createTextNode(" ")); }
     const [label, cls] = state(u);
     card.append(el("span", "badge " + cls, label));
+    const kinds = el("div");
+    for (const k of kindsOf(u)) kinds.append(el("span", "kind " + k, KINDS[k] + " · " + devicesOf(u).filter(d => (k === "phone") === isPhone(d)).length));
+    if (!kinds.children.length) kinds.append(el("span", "muted", "Chưa ghi nhận máy nào"));
+    card.append(kinds);
     card.append(el("div", "muted", "Dùng lần cuối: " + time(u.last_seen_at) + " · Đăng ký: " + day(u.created_at)));
 
     if (data.usage) card.append(usageBlock(s));
@@ -332,7 +363,7 @@ function render() {
     for (const d of data.devices.filter(x => x.user_id === u.user_id)) {
       const blocked = d.status === "blocked";
       const box = el("div", "device");
-      box.append(el("div", "", d.device_name || "Máy không tên"));
+      box.append(el("div", "", KINDS[isPhone(d) ? "phone" : "pc"] + " · " + deviceLabel(d)));
       box.append(el("div", "muted", (blocked ? "Đang khoá · " : "Đang dùng được · ") + "lần cuối " + time(d.last_seen_at)));
       const row = el("div", "row");
       row.append(button(blocked ? "Mở khoá máy" : "Khoá máy", blocked ? "" : "danger", b => {
@@ -352,6 +383,13 @@ function logout() {
   $("summary").textContent = ""; $("board").textContent = ""; selected = null;
   $("list").textContent = ""; $("panel").hidden = true; $("login").hidden = false;
 }
+
+$("filter").onclick = e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  kindFilter = b.dataset.kind;
+  render();
+};
 
 $("send").onclick = () => run($("send"), async () => {
   const email = $("email").value.trim();
