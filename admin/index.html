@@ -54,6 +54,7 @@ td:first-child,th:first-child{text-align:left}
 .board th{font-size:12px;color:#9aa0a6;background:#1b1f25}
 .board th:first-child,.board td:first-child{text-align:left;width:40%;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
 .board td:first-child small{color:#9aa0a6;font-weight:500;margin-top:2px}
+.board td:first-child small.warn{color:#f5c518;font-weight:700}
 .board tr[data-id]{cursor:pointer}
 .board tr.sel{background:#263244}
 .board td{font-size:14px;font-weight:600}
@@ -179,6 +180,17 @@ function stats(u) {
   return {days, today: days[29], active7: week.filter(used).length, active30: days.filter(used).length,
           lookups7: sum(week, "lookups"), chars7: sum(week, "chars"), tts7: sum(week, "tts_chars"), total30: sum(days, "lookups") + sum(days, "tts")};
 }
+// Cảnh báo dùng bất thường: nhiều máy, hoặc hôm nay tăng vọt so với 7 ngày trước
+const MANY_DEVICES = 3;
+function warnings(u) {
+  const out = [], n = devicesOf(u).length, days = stats(u).days;
+  if (n >= MANY_DEVICES) out.push(n + " máy");
+  const before = days.slice(22, 29).map(r => Number(r.chars)), today = Number(days[29].chars);
+  const avg = before.reduce((a, b) => a + b, 0) / 7;
+  if (today >= 20000 && today > 5 * Math.max(avg, 1000)) out.push("dùng tăng vọt");
+  return out;
+}
+
 function level(u, s) {
   const fresh = Date.now() - Date.parse(u.created_at) < 3 * 86400000;
   if (s.active7 >= 4) return ["Dùng thường xuyên", "ok"];
@@ -278,6 +290,8 @@ function board(users) {
     const name = el("td", "", u.email.split("@")[0]);
     const tags = [icons(u), me ? "bạn" : ""].filter(Boolean).join(" · ");
     if (tags) name.append(el("small", "", tags));
+    const warn = me ? [] : warnings(u);
+    if (warn.length) name.append(el("small", "warn", "⚠ " + warn.join(" · ")));
     name.title = u.email;
     tr.append(name);
     cells(tr, values);
@@ -336,6 +350,8 @@ function render() {
     for (const k of kindsOf(u)) kinds.append(el("span", "kind " + k, KINDS[k] + " · " + devicesOf(u).filter(d => (k === "phone") === isPhone(d)).length));
     if (!kinds.children.length) kinds.append(el("span", "muted", "Chưa ghi nhận máy nào"));
     card.append(kinds);
+    const warn = u.user_id === data.admin_id ? [] : warnings(u);
+    if (warn.length) card.append(el("div", "kind", "⚠ Cần để ý: " + warn.join(" · ")));
     card.append(el("div", "muted", "Dùng lần cuối: " + time(u.last_seen_at) + " · Đăng ký: " + day(u.created_at)));
 
     if (data.usage) card.append(usageBlock(s));
