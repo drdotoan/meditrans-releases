@@ -52,7 +52,8 @@ td:first-child,th:first-child{text-align:left}
 .board{width:100%;table-layout:fixed;border-collapse:collapse;background:#111418;color:#e8eaed;border-radius:12px;overflow:hidden;font-variant-numeric:tabular-nums;margin:6px 0}
 .board th,.board td{padding:9px 6px;border-bottom:1px solid #2b3037;text-align:right;white-space:nowrap}
 .board th{font-size:12px;color:#9aa0a6;background:#1b1f25}
-.board th:first-child,.board td:first-child{text-align:left;width:34%;overflow:hidden;text-overflow:ellipsis}
+.board th:first-child,.board td:first-child{text-align:left;width:40%;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
+.board td:first-child small{color:#9aa0a6;font-weight:500;margin-top:2px}
 .board tr[data-id]{cursor:pointer}
 .board tr.sel{background:#263244}
 .board td{font-size:14px;font-weight:600}
@@ -273,7 +274,10 @@ function board(users) {
     if (!me) values.forEach((v, i) => total[i] += v);
     const tr = el("tr", u.user_id === selected ? "sel" : "");
     tr.dataset.id = u.user_id;
-    const name = el("td", "", (icons(u) ? icons(u) + " " : "") + u.email.split("@")[0] + (me ? " (bạn)" : ""));
+    // tên đầy đủ, tự xuống dòng; biểu tượng máy và "bạn" ở dòng nhỏ bên dưới
+    const name = el("td", "", u.email.split("@")[0]);
+    const tags = [icons(u), me ? "bạn" : ""].filter(Boolean).join(" · ");
+    if (tags) name.append(el("small", "", tags));
     name.title = u.email;
     tr.append(name);
     cells(tr, values);
